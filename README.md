@@ -4,16 +4,7 @@ A 5-stage pipelined **RISC-V RV32IM** CPU in Verilog, with its own assembler, a 
 instruction-set simulator, and a random-program test bench that checks the RTL against it.
 It runs on a ULX3S (Lattice ECP5) at 25 MHz and says hi over the serial port.
 
-```
-        +------+     +------+     +------+     +------+     +------+
-  PC -> |  IF  | --> |  ID  | --> |  EX  | --> | MEM  | --> |  WB  |
-        +------+     +------+     +------+     +------+     +------+
-           ^            |  regfile   |  ALU       |  data      |
-           |            |  decode    |  branch    |  memory    |
-           +---- redirect (taken branch / jump) --+            |
-                        ^            ^------ forwarding -------+
-                        +--- load-use stall (1 bubble)
-```
+
 
 ## Features
 
