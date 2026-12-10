@@ -77,7 +77,7 @@ chaser on the LEDs. All LEDs light up if the core ever hits an illegal instructi
 | `0x8000_0004` | UART: write a byte / read bit 0 = busy |
 | `0x8000_0008` | cycle counter (read) |
 
-The repository is a [Dobby](https://github.com/anerzome/Dobby) project: open `bzbz.dobby` and
+The repository is a [Dobby](https://github.com/dhrizzy/Dobby) project: open `bzbz.dobby` and
 press *Simulate*, or build and flash from the command line:
 
 ```bash
