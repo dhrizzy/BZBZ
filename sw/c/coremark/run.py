@@ -39,9 +39,11 @@ def main():
                        [f"-I{HERE}", f"-I{up}", f"-DITERATIONS={a.iterations}", "-DPERFORMANCE_RUN=1"])
     vvp = run_tests.build_rtl()
     log = run_tests.BUILD / "coremark.log"
-    with open(log, "w") as f:  # a file, not a pipe: vvp on Windows crashed writing this run to a pipe
+    with open(log, "w") as f:
+        # shortcut: vvp (Windows build) can crash while dumping state after the run; the CRCs and the
+        # halt status are printed before that, so judge by them, not by vvp's exit code
         subprocess.run(["vvp", "-n", str(vvp), f"+prog={hexfile}", f"+max={a.iterations * 600_000 + 2_000_000}"],
-                       stdout=f, stderr=subprocess.STDOUT, check=True)
+                       stdout=f, stderr=subprocess.STDOUT)
     out = log.read_text()
     print(out.split("\nSTATUS")[0].strip())
     ticks = int(re.search(r"Total ticks\s*:\s*(\d+)", out).group(1))
