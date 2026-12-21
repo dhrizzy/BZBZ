@@ -1,9 +1,10 @@
 # BZBZ
 
-BZBZ is a 6-stage pipelined RISC-V CPU (RV32IM) written in Verilog. It comes with its own
-assembler, a small instruction-set simulator to check it against, and a test script that throws
-random programs at both and compares the results. It runs on a ULX3S board (Lattice ECP5) at
-25 MHz and prints a greeting over the serial port.
+BZBZ is a 6-stage pipelined RISC-V CPU (RV32IM with Zicsr and machine-mode traps) written in
+Verilog. It comes with its own assembler, a small instruction-set simulator to check it against,
+a test script that throws random programs at both and compares the results, and a GCC flow that
+runs CoreMark at 2.42 CoreMark/MHz. It runs on a ULX3S board (Lattice ECP5) at 40 MHz and prints
+a greeting over the serial port.
 
 ## The core
 
@@ -27,13 +28,14 @@ which does nothing but register the word coming out of the data RAM.
 
 ## Numbers
 
-On the ECP5-25F with Yosys and nextpnr it uses 4,322 LUTs (17%), 867 flip-flops, 32 block RAMs
-(32 KiB) and 4 DSP multipliers, and closes timing at 43.9 MHz.
+On the ECP5-25F with Yosys and nextpnr the board build (core, RAM, UART, timer) uses 4,578 LUTs
+(18%), 1,199 flip-flops, 32 block RAMs (32 KiB) and 4 DSP multipliers, and closes timing at
+43.5 MHz. The board runs it at 40 MHz from the ECP5 PLL.
 
 MEM2 is a trade. Without it, the longest path ran from the block RAM's output (5.8 ns
 clock-to-out, since the RAM's own output register isn't used) through the load alignment and
 sign extension into the register file, and Fmax was 34.7 MHz. Registering the RAM word first moved
-Fmax to 43.9 MHz (+26%). The price is a second bubble after a load, so load-heavy code got a
+Fmax to 43.9 MHz (+26%; both figures are from before traps were added). The price is a second bubble after a load, so load-heavy code got a
 little slower per clock: `sort` went from CPI 1.38 to 1.50, `primes` from 1.46 to 1.52. At the
 higher clock that is still a net win.
 
@@ -104,8 +106,9 @@ detected" for that reason alone.
 
 ## On the board
 
-`rtl/bzbz_top.v` puts the core on the ULX3S with 32 KiB of RAM, the LEDs, a UART transmitter and
-a cycle counter. It boots `sw/images/demo.hex`, says hello at 115200 baud and runs a light chaser
+`rtl/bzbz_top.v` puts the core on the ULX3S with 32 KiB of RAM, the LEDs, a UART transmitter, a
+cycle counter and the machine timer, clocked at 40 MHz by the ECP5 PLL in `ip/pll.v` (made with
+Dobby's Clocking Wizard, which runs `ecppll`). It boots `sw/images/demo.hex`, says hello at 115200 baud and runs a light chaser
 on the LEDs. If the core ever hits an illegal instruction, all the LEDs come on.
 
 | Address | |
