@@ -6,6 +6,19 @@
 //
 //   +prog=<file.hex>    program image            (default sw/images/hello.hex)
 //   +max=<cycles>       give up after this many  (default 2000000)
+//   +sig_begin=<hex> +sig_end=<hex> +sig_file=<path>
+//                       also write memory [begin, end) to a file, one word per line
+//                       (riscv-arch-test signatures); build with -DTB_RAM_WORDS=n for big tests
+`ifndef TB_RAM_WORDS
+`define TB_RAM_WORDS 8192
+`endif
+// TB_ARCHTEST: riscv-arch-test layout, code and data at 0x8000_0000 (the RAM ignores the high
+// address bits), no I/O region
+`ifdef TB_ARCHTEST
+`define TB_RESET_PC 32'h8000_0000
+`else
+`define TB_RESET_PC 32'h0000_0000
+`endif
 module tb;
     reg clk = 1'b0;
     reg rst = 1'b1;
@@ -17,7 +30,7 @@ module tb;
     reg         irq_ext = 1'b0;
     wire [63:0] cycles, instret;
 
-    bzbz_core dut (
+    bzbz_core #(.RESET_PC(`TB_RESET_PC)) dut (
         .clk(clk), .rst(rst),
         .imem_addr(imem_addr), .imem_rdata(imem_rdata),
         .dmem_addr(dmem_addr), .dmem_wdata(dmem_wdata), .dmem_wstrb(dmem_wstrb),
@@ -26,9 +39,13 @@ module tb;
         .halted(halted), .trap(trap), .cycles(cycles), .instret(instret)
     );
 
+`ifdef TB_ARCHTEST
+    wire is_io = 1'b0;
+`else
     wire is_io = dmem_addr[31];
+`endif
 
-    bzbz_ram #(.WORDS(8192)) ram (
+    bzbz_ram #(.WORDS(`TB_RAM_WORDS)) ram (
         .clk(clk), .i_addr(imem_addr), .i_rdata(imem_rdata),
         .d_addr(dmem_addr), .d_wdata(dmem_wdata), .d_wstrb(is_io ? 4'b0000 : dmem_wstrb),
         .d_rdata(ram_rdata)
@@ -62,13 +79,14 @@ module tb;
     end
     assign dmem_rdata = !io_sel ? ram_rdata : tmr_rd ? tmr_rdata : io_rdata;
 
-    reg [8*256-1:0] prog;
-    integer max_cycles, i;
+    reg [8*256-1:0] prog, sig_path;
+    integer max_cycles, i, sig_fd;
+    reg [31:0] sig_begin, sig_end;
 
     initial begin
         if (!$value$plusargs("prog=%s", prog)) prog = "sw/images/hello.hex";
         if (!$value$plusargs("max=%d", max_cycles)) max_cycles = 2000000;
-        for (i = 0; i < 8192; i = i + 1) ram.mem[i] = 32'd0;
+        for (i = 0; i < `TB_RAM_WORDS; i = i + 1) ram.mem[i] = 32'd0;
         $readmemh(prog, ram.mem);
         leds = 8'd0;
         repeat (4) @(posedge clk);
@@ -76,6 +94,14 @@ module tb;
 
         while (!halted && cycles < max_cycles) @(posedge clk);
         repeat (2) @(posedge clk);
+
+        if ($value$plusargs("sig_begin=%h", sig_begin) && $value$plusargs("sig_end=%h", sig_end) &&
+            $value$plusargs("sig_file=%s", sig_path)) begin
+            sig_fd = $fopen(sig_path, "w");
+            for (i = sig_begin >> 2; i < sig_end >> 2; i = i + 1)
+                $fdisplay(sig_fd, "%08x", ram.mem[i % `TB_RAM_WORDS]);
+            $fclose(sig_fd);
+        end
 
         $display("");
         $display("STATUS %s", trap ? "trap" : halted ? "halt" : "timeout");

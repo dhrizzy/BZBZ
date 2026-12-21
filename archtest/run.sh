@@ -1,0 +1,30 @@
+#!/bin/bash
+# riscv-arch-test (RV32IM) through RISCOF, with the Sail model as the reference.
+#   bash archtest/run.sh
+# Needs on PATH: riscof, riscv32-unknown-elf-{gcc,objcopy,nm,objdump}, sail_riscv_sim, iverilog, vvp, make.
+set -e
+HERE=$(cd "$(dirname "$0")" && pwd)
+AT=$HERE/riscv-arch-test
+[ -d "$AT" ] || git clone -q --depth 1 --branch 3.9.1 https://github.com/riscv-non-isa/riscv-arch-test "$AT"
+cat > "$HERE/config.ini" <<CFG
+[RISCOF]
+ReferencePlugin=sail_cSim
+ReferencePluginPath=$HERE/sail_cSim
+DUTPlugin=bzbz
+DUTPluginPath=$HERE/bzbz
+
+[bzbz]
+pluginpath=$HERE/bzbz
+ispec=$HERE/bzbz/bzbz_isa.yaml
+pspec=$HERE/bzbz/bzbz_platform.yaml
+target_run=1
+jobs=$(nproc)
+
+[sail_cSim]
+pluginpath=$HERE/sail_cSim
+jobs=$(nproc)
+CFG
+cd "$HERE"
+riscof run --config config.ini --suite "$AT/riscv-test-suite/" --env "$AT/riscv-test-suite/env" \
+  --no-browser > riscof.log 2>&1 || true
+python3 "$HERE/summary.py" "$HERE/riscof_work"
