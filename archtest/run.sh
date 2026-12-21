@@ -5,7 +5,13 @@
 set -e
 HERE=$(cd "$(dirname "$0")" && pwd)
 AT=$HERE/riscv-arch-test
-[ -d "$AT" ] || git clone -q --depth 1 --branch 3.9.1 https://github.com/riscv-non-isa/riscv-arch-test "$AT"
+if [ ! -d "$AT" ]; then
+  git clone -q --depth 1 --branch 3.9.1 https://github.com/riscv-non-isa/riscv-arch-test "$AT"
+  # LA() pads with ".option rvc" in force, i.e. with compressed nops, which a core without the C
+  # extension cannot execute. Pad with ordinary nops instead (the Sail reference runs the same
+  # patched source, so the comparison is unchanged).
+  sed -i '/define LA(reg,val)/,/endif/{/\.option rvc/d}' "$AT/riscv-test-suite/env/arch_test.h"
+fi
 cat > "$HERE/config.ini" <<CFG
 [RISCOF]
 ReferencePlugin=sail_cSim
