@@ -6,6 +6,7 @@
 //
 //   +prog=<file.hex>    program image            (default sw/images/hello.hex)
 //   +max=<cycles>       give up after this many  (default 2000000)
+//   +trace              print each instruction leaving EX (pc, instruction word)
 //   +sig_begin=<hex> +sig_end=<hex> +sig_file=<path>
 //                       also write memory [begin, end) to a file, one word per line
 //                       (riscv-arch-test signatures); build with -DTB_RAM_WORDS=n for big tests
@@ -78,6 +79,13 @@ module tb;
         end
     end
     assign dmem_rdata = !io_sel ? ram_rdata : tmr_rd ? tmr_rdata : io_rdata;
+
+    // +trace: print every instruction as it passes through EX
+    reg trace = 1'b0;
+    initial trace = $test$plusargs("trace");
+    always @(posedge clk)
+        if (trace && dut.valid_e && !dut.stall_ex)
+            $display("EX %08x %08x", dut.pc_e, dut.instr_e);
 
     reg [8*256-1:0] prog, sig_path;
     integer max_cycles, i, sig_fd;
