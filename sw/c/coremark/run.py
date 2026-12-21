@@ -38,11 +38,11 @@ def main():
     size = build.build(hexfile, [*srcs, HERE / "core_portme.c"],
                        [f"-I{HERE}", f"-I{up}", f"-DITERATIONS={a.iterations}", "-DPERFORMANCE_RUN=1"])
     vvp = run_tests.build_rtl()
-    # relative paths and a modest cap: vvp on Windows crashed with an absolute image path here
-    r = subprocess.run(["vvp", "-n", str(vvp.relative_to(ROOT)), f"+prog={hexfile.relative_to(ROOT)}",
-                        f"+max={a.iterations * 600_000 + 2_000_000}"],
-                       capture_output=True, text=True, check=True, cwd=ROOT)
-    out = r.stdout
+    log = run_tests.BUILD / "coremark.log"
+    with open(log, "w") as f:  # a file, not a pipe: vvp on Windows crashed writing this run to a pipe
+        subprocess.run(["vvp", "-n", str(vvp), f"+prog={hexfile}", f"+max={a.iterations * 600_000 + 2_000_000}"],
+                       stdout=f, stderr=subprocess.STDOUT, check=True)
+    out = log.read_text()
     print(out.split("\nSTATUS")[0].strip())
     ticks = int(re.search(r"Total ticks\s*:\s*(\d+)", out).group(1))
     iters = int(re.search(r"Iterations\s*:\s*(\d+)", out).group(1))
