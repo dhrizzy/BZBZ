@@ -8,7 +8,7 @@ from pathlib import Path
 from riscof.pluginTemplate import pluginTemplate
 
 ROOT = Path(__file__).resolve().parents[2]       # the BZBZ repository
-RAM_WORDS = 1 << 18                              # 1 MiB: the largest arch tests need more than 32 KiB
+RAM_WORDS = 1 << 20                              # 4 MiB: jal-01 alone is 1.8 MB
 
 
 class bzbz(pluginTemplate):
