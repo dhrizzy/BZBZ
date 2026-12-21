@@ -10,6 +10,7 @@
     "rtl/bzbz_ram.v",
     "rtl/bzbz_uart_tx.v",
     "ip/pll.v",
+    "rtl/bzbz_timer.v",
     "rtl/bzbz_top.v"
   ],
   "testbenches": [

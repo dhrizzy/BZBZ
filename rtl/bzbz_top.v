@@ -9,6 +9,7 @@
 //   0x8000_0000                 LEDs        (write: led[7:0], read back)
 //   0x8000_0004                 UART        (write: send byte, read: bit 0 = busy)
 //   0x8000_0008                 cycle count (read, low 32 bits)
+//   0x8000_0010 - 0x8000_001C   machine timer: mtime, mtimecmp (timer interrupt)
 module bzbz_top #(
     parameter CLK_HZ   = 40_000_000,
     parameter PROGRAM  = "sw/images/demo.hex"
@@ -27,7 +28,7 @@ module bzbz_top #(
 
     wire [31:0] imem_addr, imem_rdata, dmem_addr, dmem_wdata, dmem_rdata;
     wire [3:0]  dmem_wstrb;
-    wire        dmem_re, halted, trap;
+    wire        dmem_re, halted, trap, irq_timer;
     wire [63:0] cycles, instret;
 
     bzbz_core core (
@@ -35,6 +36,7 @@ module bzbz_top #(
         .imem_addr(imem_addr), .imem_rdata(imem_rdata),
         .dmem_addr(dmem_addr), .dmem_wdata(dmem_wdata), .dmem_wstrb(dmem_wstrb),
         .dmem_re(dmem_re), .dmem_rdata(dmem_rdata),
+        .irq_timer(irq_timer), .irq_external(1'b0),     // nothing on the board drives an external IRQ
         .halted(halted), .trap(trap), .cycles(cycles), .instret(instret)
     );
 
@@ -51,11 +53,19 @@ module bzbz_top #(
     // ---------------------------------------------------------------- peripherals
     reg  [7:0] led_q;
     wire       uart_busy;
-    wire       uart_send = is_io && dmem_addr[3:2] == 2'd1 && dmem_wstrb[0];
+    wire       io_low    = is_io && !dmem_addr[4];
+    wire       tmr_sel   = is_io && dmem_addr[4];
+    wire       uart_send = io_low && dmem_addr[3:2] == 2'd1 && dmem_wstrb[0];
+    wire [31:0] tmr_rdata;
 
     always @(posedge clk)
         if (rst) led_q <= 8'd0;
-        else if (is_io && dmem_addr[3:2] == 2'd0 && dmem_wstrb[0]) led_q <= dmem_wdata[7:0];
+        else if (io_low && dmem_addr[3:2] == 2'd0 && dmem_wstrb[0]) led_q <= dmem_wdata[7:0];
+
+    bzbz_timer timer (
+        .clk(clk), .rst(rst), .sel(tmr_sel), .addr(dmem_addr[3:2]), .wdata(dmem_wdata),
+        .we(dmem_wstrb != 4'd0), .rdata(tmr_rdata), .irq(irq_timer)
+    );
 
     bzbz_uart_tx #(.CLK_HZ(CLK_HZ)) uart (
         .clk(clk), .rst(rst), .send(uart_send), .data(dmem_wdata[7:0]),
@@ -63,10 +73,11 @@ module bzbz_top #(
     );
 
     // reads return one cycle later, like the RAM
-    reg        io_sel;
+    reg        io_sel, tmr_rd;
     reg [31:0] io_rdata;
     always @(posedge clk) begin
         io_sel <= is_io;
+        tmr_rd <= tmr_sel;
         case (dmem_addr[3:2])
             2'd0:    io_rdata <= {24'd0, led_q};
             2'd1:    io_rdata <= {31'd0, uart_busy};
@@ -74,7 +85,7 @@ module bzbz_top #(
         endcase
     end
 
-    assign dmem_rdata = io_sel ? io_rdata : ram_rdata;
+    assign dmem_rdata = !io_sel ? ram_rdata : tmr_rd ? tmr_rdata : io_rdata;
     // every LED lights up on a trap, so a crashed program is obvious on the board
     assign led = trap ? 8'hff : led_q;
 endmodule
