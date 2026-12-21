@@ -27,6 +27,11 @@ module bzbz_muldiv (
     wire div_signed = !op[0];                            // DIV, REM
     wire want_rem   = op[1];                             // REM, REMU
 
+`ifdef RISCV_FORMAL
+    localparam [5:0] DIV_STEPS = 6'd3;    // ALTOPS replaces the arithmetic; keep only the stall handshake
+`else
+    localparam [5:0] DIV_STEPS = 6'd32;
+`endif
     reg        running, done;
     reg [5:0]  count;
     reg [31:0] quo, rem, divisor;
@@ -49,7 +54,7 @@ module bzbz_muldiv (
             done <= 1'b0;   // the result is consumed in the cycle it is presented
             if (start) begin
                 running     <= 1'b1;
-                count       <= 6'd32;
+                count       <= DIV_STEPS;
                 quo         <= abs_a;
                 rem         <= 32'd0;
                 divisor     <= abs_b;
@@ -80,7 +85,26 @@ module bzbz_muldiv (
     wire [31:0] r_final = div_by_zero ? dividend      : (neg_rem ? -rem : rem);
     wire [31:0] div_result = want_rem ? r_final : q_final;
 
+`ifdef RISCV_FORMAL_ALTOPS
+    // riscv-formal's stand-in functions for the M extension, so the solver need not reason about
+    // a 32x32 multiplier; the masks are the low halves of the ones in riscv-formal/insns
+    reg [31:0] alt;
+    always @(*) begin
+        case (op)
+            3'd0:    alt = (a + b) ^ 32'h5876063e;   // mul
+            3'd1:    alt = (a + b) ^ 32'hf6583fb7;   // mulh
+            3'd2:    alt = (a - b) ^ 32'hecfbe137;   // mulhsu
+            3'd3:    alt = (a + b) ^ 32'h949ce5e8;   // mulhu
+            3'd4:    alt = (a - b) ^ 32'h7f8529ec;   // div
+            3'd5:    alt = (a - b) ^ 32'h10e8fd70;   // divu
+            3'd6:    alt = (a - b) ^ 32'h8da68fa5;   // rem
+            default: alt = (a - b) ^ 32'h3138d0e1;   // remu
+        endcase
+    end
+    assign result = alt;
+`else
     assign result = is_div ? div_result : mul_result;
+`endif
     assign stall  = valid && is_div && !done;
 endmodule
 

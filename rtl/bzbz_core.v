@@ -38,6 +38,10 @@ module bzbz_core #(
     output reg         trap,          // stopped on a trap with no handler installed
     output reg  [63:0] cycles,
     output reg  [63:0] instret
+`ifdef RISCV_FORMAL
+    ,
+    `RVFI_OUTPUTS
+`endif
 );
     // ---------------------------------------------------------------- hazard wiring
     wire stall_ex;        // divider busy: freeze IF/ID/EX
@@ -108,12 +112,12 @@ module bzbz_core #(
     reg  [3:0]  alu_op_e;
     reg  [1:0]  a_sel_e, wb_sel_e;
     reg         b_imm_e, reg_we_e, mem_re_e, mem_we_e, branch_e, jal_e, jalr_e, muldiv_e;
-    reg         halt_e, csr_op_e, mret_e, illegal_e;
+    reg         halt_e, csr_op_e, mret_e, illegal_e, uses_rs1_e, uses_rs2_e;
     reg  [31:0] instr_e;
     wire [11:0] csr_e = instr_e[31:20];
 
     // EX/MEM1 registers, declared here because the load-use check below reads them
-    reg         valid_m, reg_we_m, mem_re_m, mem_we_m, halt_m, illegal_m;
+    reg         valid_m, reg_we_m, mem_re_m, mem_we_m, halt_m, illegal_m, xret_m;
     reg  [31:0] result_m, store_m;
     reg  [4:0]  rd_m;
     reg  [2:0]  funct3_m;
@@ -153,8 +157,15 @@ module bzbz_core #(
             halt_e    <= halt_d;
             illegal_e <= illegal_d;
             csr_op_e  <= csr_d;
+            uses_rs1_e <= uses_rs1_d;
+            uses_rs2_e <= uses_rs2_d;
             mret_e    <= mret_d;
             instr_e   <= instr_d;
+        end else begin
+            // held in EX by the divider: keep the operands current, because the instructions they
+            // were forwarded from retire meanwhile and the forwarding paths go away
+            rs1_val_e <= rs1_e_val;
+            rs2_val_e <= rs2_e_val;
         end
     end
 
@@ -315,7 +326,9 @@ module bzbz_core #(
         if (rst) begin
             valid_m <= 1'b0;
         end else begin
-            valid_m   <= valid_e && !stall_ex && !trap_e;
+            // an exception taken to the handler still travels to WB, with no effects, so it is
+            // reported as a retired trapping instruction; an interrupted instruction is dropped
+            valid_m   <= valid_e && !stall_ex && !irq_e;
             result_m  <= result_e;
             store_m   <= rs2_e_val;
             rd_m      <= rd_e;
@@ -323,8 +336,9 @@ module bzbz_core #(
             reg_we_m  <= reg_we_e && !exc_e;          // a stopping instruction has no effects
             mem_re_m  <= mem_re_e && !exc_e;
             mem_we_m  <= mem_we_e && !exc_e;
-            halt_m    <= halt_e;                     // only reaches WB when there is no handler
-            illegal_m <= exc_e && !halt_e;
+            halt_m    <= halt_e && !handler;
+            illegal_m <= exc_e && !halt_e && !handler;
+            xret_m    <= exc_e && handler;
         end
     end
 
@@ -352,7 +366,7 @@ module bzbz_core #(
     assign dmem_re    = valid_m && mem_re_m;
 
     // ================================================================= MEM1/MEM2
-    reg         mem_re_m2, halt_m2, illegal_m2;
+    reg         mem_re_m2, halt_m2, illegal_m2, xret_m2;
     reg  [2:0]  funct3_m2;
     reg  [1:0]  off_m2;
 
@@ -369,11 +383,12 @@ module bzbz_core #(
             mem_re_m2  <= mem_re_m;
             halt_m2    <= halt_m;
             illegal_m2 <= illegal_m;
+            xret_m2    <= xret_m;
         end
     end
 
     // ================================================================= MEM2/WB
-    reg         valid_w, reg_we_w, mem_re_w, halt_w, illegal_w;
+    reg         valid_w, reg_we_w, mem_re_w, halt_w, illegal_w, xret_w;
     reg  [31:0] result_w, rdata_w;
     reg  [4:0]  rd_w_q;
     reg  [2:0]  funct3_w;
@@ -393,6 +408,7 @@ module bzbz_core #(
             mem_re_w  <= mem_re_m2;
             halt_w    <= halt_m2;
             illegal_w <= illegal_m2;
+            xret_w    <= xret_m2;
         end
     end
 
@@ -423,12 +439,133 @@ module bzbz_core #(
             if (!halted)
                 cycles <= cycles + 64'd1;
             if (valid_w) begin
-                instret <= instret + 64'd1;
+                if (!xret_w) instret <= instret + 64'd1;   // a trapping instruction does not retire
                 if (halt_w || illegal_w) halted <= 1'b1;
                 if (illegal_w) trap <= 1'b1;
             end
         end
     end
+
+`ifdef RISCV_FORMAL
+    // ================================================================= RVFI (riscv-formal)
+    // EX-stage facts ride along the pipeline next to the instruction and come out at WB.
+    reg  intr_next;      // the next instruction to enter EX is the first of a trap handler
+    reg  intr_e;
+    always @(posedge clk) begin
+        if (rst)
+            intr_next <= 1'b0;
+        else if (trap_e)
+            intr_next <= 1'b1;
+        else if (!stall_ex && valid_d && !flush && !stall_id && !stopping && !halted)
+            intr_next <= 1'b0;
+        if (!stall_ex) intr_e <= intr_next && !trap_e;
+    end
+
+    wire [31:0] pc_next_e = (exc_e && handler) ? {m_tvec, 2'b00} :
+                            mret_go            ? {m_epc, 2'b00}  :
+                            (jump_e && !bad_jump) ? jump_pc : pc_e + 32'd4;
+
+    reg [31:0] f_insn_m, f_pc_m, f_pcn_m, f_rs1v_m, f_rs2v_m;
+    reg [4:0]  f_rs1_m, f_rs2_m;
+    reg        f_intr_m;
+    reg [31:0] f_insn_m2, f_pc_m2, f_pcn_m2, f_rs1v_m2, f_rs2v_m2, f_maddr_m2, f_mwdata_m2;
+    reg [4:0]  f_rs1_m2, f_rs2_m2;
+    reg [3:0]  f_rmask_m2, f_wmask_m2;
+    reg        f_intr_m2;
+    reg [31:0] f_insn_w, f_pc_w, f_pcn_w, f_rs1v_w, f_rs2v_w, f_maddr_w, f_mwdata_w;
+    reg [4:0]  f_rs1_w, f_rs2_w;
+    reg [3:0]  f_rmask_w, f_wmask_w;
+    reg        f_intr_w;
+
+    wire [3:0] rmask_m = (valid_m && mem_re_m) ? strb : 4'd0;
+
+    always @(posedge clk) begin
+        f_insn_m <= instr_e;    f_pc_m <= pc_e;     f_pcn_m <= pc_next_e;  f_intr_m <= intr_e;
+        f_rs1_m  <= uses_rs1_e ? rs1_e : 5'd0;      f_rs1v_m <= uses_rs1_e ? rs1_e_val : 32'd0;
+        f_rs2_m  <= uses_rs2_e ? rs2_e : 5'd0;      f_rs2v_m <= uses_rs2_e ? rs2_e_val : 32'd0;
+
+        f_insn_m2 <= f_insn_m;  f_pc_m2 <= f_pc_m;  f_pcn_m2 <= f_pcn_m;   f_intr_m2 <= f_intr_m;
+        f_rs1_m2  <= f_rs1_m;   f_rs1v_m2 <= f_rs1v_m;  f_rs2_m2 <= f_rs2_m;  f_rs2v_m2 <= f_rs2v_m;
+        f_maddr_m2 <= {dmem_addr[31:2], 2'b00};
+        f_rmask_m2 <= rmask_m;  f_wmask_m2 <= dmem_wstrb;  f_mwdata_m2 <= dmem_wdata;
+
+        f_insn_w <= f_insn_m2;  f_pc_w <= f_pc_m2;  f_pcn_w <= f_pcn_m2;   f_intr_w <= f_intr_m2;
+        f_rs1_w  <= f_rs1_m2;   f_rs1v_w <= f_rs1v_m2;  f_rs2_w <= f_rs2_m2;  f_rs2v_w <= f_rs2v_m2;
+        f_maddr_w <= f_maddr_m2; f_rmask_w <= f_rmask_m2; f_wmask_w <= f_wmask_m2; f_mwdata_w <= f_mwdata_m2;
+    end
+
+    reg  q_valid;
+    reg  [63:0] q_order;
+    reg  [31:0] q_insn;
+    reg  q_trap;
+    reg  q_halt;
+    reg  q_intr;
+    reg  [1:0] q_mode;
+    reg  [1:0] q_ixl;
+    reg  [4:0] q_rs1_addr;
+    reg  [4:0] q_rs2_addr;
+    reg  [31:0] q_rs1_rdata;
+    reg  [31:0] q_rs2_rdata;
+    reg  [4:0] q_rd_addr;
+    reg  [31:0] q_rd_wdata;
+    reg  [31:0] q_pc_rdata;
+    reg  [31:0] q_pc_wdata;
+    reg  [31:0] q_mem_addr;
+    reg  [3:0] q_mem_rmask;
+    reg  [3:0] q_mem_wmask;
+    reg  [31:0] q_mem_rdata;
+    reg  [31:0] q_mem_wdata;
+    wire rd_valid = wb_we && rd_w != 5'd0;
+    always @(posedge clk) begin
+        if (rst) begin
+            q_valid <= 1'b0;
+            q_order <= 64'd0;
+        end else begin
+            q_valid <= valid_w && !halted;
+            if (q_valid) q_order <= q_order + 64'd1;
+        end
+        q_insn      <= f_insn_w;
+        q_trap      <= xret_w || halt_w || illegal_w;
+        q_halt      <= halt_w || illegal_w;
+        q_intr      <= f_intr_w;
+        q_mode      <= 2'd3;
+        q_ixl       <= 2'd1;
+        q_rs1_addr  <= f_rs1_w;
+        q_rs2_addr  <= f_rs2_w;
+        q_rs1_rdata <= f_rs1v_w;
+        q_rs2_rdata <= f_rs2v_w;
+        q_rd_addr   <= rd_valid ? rd_w : 5'd0;
+        q_rd_wdata  <= rd_valid ? wb_data : 32'd0;
+        q_pc_rdata  <= f_pc_w;
+        q_pc_wdata  <= f_pcn_w;
+        q_mem_addr  <= f_maddr_w;
+        q_mem_rmask <= f_rmask_w;
+        q_mem_wmask <= f_wmask_w;
+        q_mem_rdata <= rdata_w;
+        q_mem_wdata <= f_mwdata_w;
+    end
+    assign rvfi_valid = q_valid;
+    assign rvfi_order = q_order;
+    assign rvfi_insn = q_insn;
+    assign rvfi_trap = q_trap;
+    assign rvfi_halt = q_halt;
+    assign rvfi_intr = q_intr;
+    assign rvfi_mode = q_mode;
+    assign rvfi_ixl = q_ixl;
+    assign rvfi_rs1_addr = q_rs1_addr;
+    assign rvfi_rs2_addr = q_rs2_addr;
+    assign rvfi_rs1_rdata = q_rs1_rdata;
+    assign rvfi_rs2_rdata = q_rs2_rdata;
+    assign rvfi_rd_addr = q_rd_addr;
+    assign rvfi_rd_wdata = q_rd_wdata;
+    assign rvfi_pc_rdata = q_pc_rdata;
+    assign rvfi_pc_wdata = q_pc_wdata;
+    assign rvfi_mem_addr = q_mem_addr;
+    assign rvfi_mem_rmask = q_mem_rmask;
+    assign rvfi_mem_wmask = q_mem_wmask;
+    assign rvfi_mem_rdata = q_mem_rdata;
+    assign rvfi_mem_wdata = q_mem_wdata;
+`endif
 endmodule
 
 `default_nettype wire
