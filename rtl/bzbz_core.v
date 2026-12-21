@@ -278,7 +278,11 @@ module bzbz_core #(
             m_pie <= 1'b0;
             m_tie <= 1'b0;
             m_eie <= 1'b0;
-            m_tvec <= 30'd0;
+            m_tvec    <= 30'd0;
+            m_epc     <= 30'd0;
+            m_scratch <= 32'd0;
+            m_cause   <= 32'd0;
+            m_tval    <= 32'd0;
         end else if (trap_e) begin
             m_epc   <= pc_e[31:2];
             m_cause <= irq_e ? (irq_ext ? 32'h8000_000B : 32'h8000_0007) : exc_cause;
