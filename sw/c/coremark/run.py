@@ -50,7 +50,7 @@ def main():
     iters = int(re.search(r"Iterations\s*:\s*(\d+)", out).group(1))
     crcs = {k: int(m.group(1), 16) for k in KNOWN_CRCS
             if (m := re.search(re.escape(k) + r"\s*:\s*0x([0-9a-f]+)", out))}
-    valid = crcs == KNOWN_CRCS and "STATUS halt" in out
+    valid = crcs == KNOWN_CRCS and re.search(r"STATUS\s+halt", out) is not None
     print(f"\n{size} bytes, {iters} iterations in {ticks} cycles: "
           f"{iters * 1e6 / ticks:.3f} CoreMark/MHz ({'CRCs validated' if valid else 'NOT VALIDATED'})")
     sys.exit(0 if valid else 1)
