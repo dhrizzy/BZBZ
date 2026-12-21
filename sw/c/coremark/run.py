@@ -4,7 +4,9 @@
 
 CoreMark itself is fetched from github.com/eembc/coremark (tag v1.01) into upstream/; only the
 port (core_portme.*) lives here. A simulation run is far shorter than the 10 s an official,
-reportable CoreMark score needs, so the result is CoreMark/MHz measured, not a certified score.
+reportable CoreMark score needs, so CoreMark itself prints "Errors detected" for that reason
+alone. Correctness is judged here from the four CRCs, which must equal the published values for
+the 2K performance run.
 """
 import argparse
 import re
@@ -17,6 +19,8 @@ ROOT = HERE.parents[2]
 sys.path[:0] = [str(HERE.parent), str(ROOT / "tests")]
 import build  # noqa: E402
 import run_tests  # noqa: E402
+
+KNOWN_CRCS = {"seedcrc": 0xE9F5, "[0]crclist": 0xE714, "[0]crcmatrix": 0x1FD7, "[0]crcstate": 0x8E3A}
 
 
 def main():
@@ -34,13 +38,17 @@ def main():
     size = build.build(hexfile, [*srcs, HERE / "core_portme.c"],
                        [f"-I{HERE}", f"-I{up}", f"-DITERATIONS={a.iterations}", "-DPERFORMANCE_RUN=1"])
     vvp = run_tests.build_rtl()
-    r = subprocess.run(["vvp", "-n", str(vvp), f"+prog={hexfile}", "+max=200000000"],
-                       capture_output=True, text=True, check=True)
+    # relative paths and a modest cap: vvp on Windows crashed with an absolute image path here
+    r = subprocess.run(["vvp", "-n", str(vvp.relative_to(ROOT)), f"+prog={hexfile.relative_to(ROOT)}",
+                        f"+max={a.iterations * 600_000 + 2_000_000}"],
+                       capture_output=True, text=True, check=True, cwd=ROOT)
     out = r.stdout
     print(out.split("\nSTATUS")[0].strip())
     ticks = int(re.search(r"Total ticks\s*:\s*(\d+)", out).group(1))
     iters = int(re.search(r"Iterations\s*:\s*(\d+)", out).group(1))
-    valid = "Correct operation validated" in out and "STATUS halt" in out
+    crcs = {k: int(m.group(1), 16) for k in KNOWN_CRCS
+            if (m := re.search(re.escape(k) + r"\s*:\s*0x([0-9a-f]+)", out))}
+    valid = crcs == KNOWN_CRCS and "STATUS halt" in out
     print(f"\n{size} bytes, {iters} iterations in {ticks} cycles: "
           f"{iters * 1e6 / ticks:.3f} CoreMark/MHz ({'CRCs validated' if valid else 'NOT VALIDATED'})")
     sys.exit(0 if valid else 1)
