@@ -116,6 +116,7 @@ module bzbz_core #(
     reg  [31:0] instr_e;
     wire [11:0] csr_e = instr_e[31:20];
 
+    wire [31:0] rs1_e_val, rs2_e_val;     // forwarded EX operands (driven in EX below)
     // EX/MEM1 registers, declared here because the load-use check below reads them
     reg         valid_m, reg_we_m, mem_re_m, mem_we_m, halt_m, illegal_m, xret_m;
     reg  [31:0] result_m, store_m;
@@ -184,8 +185,8 @@ module bzbz_core #(
     wire fwd_a_w  = wb_we && rd_w != 5'd0 && rd_w == rs1_e;
     wire fwd_b_w  = wb_we && rd_w != 5'd0 && rd_w == rs2_e;
 
-    wire [31:0] rs1_e_val = fwd_a_m ? result_m : fwd_a_m2 ? result_m2 : fwd_a_w ? wb_data : rs1_val_e;
-    wire [31:0] rs2_e_val = fwd_b_m ? result_m : fwd_b_m2 ? result_m2 : fwd_b_w ? wb_data : rs2_val_e;
+    assign rs1_e_val = fwd_a_m ? result_m : fwd_a_m2 ? result_m2 : fwd_a_w ? wb_data : rs1_val_e;
+    assign rs2_e_val = fwd_b_m ? result_m : fwd_b_m2 ? result_m2 : fwd_b_w ? wb_data : rs2_val_e;
 
     wire [31:0] alu_a = (a_sel_e == `A_PC) ? pc_e : (a_sel_e == `A_ZERO) ? 32'd0 : rs1_e_val;
     wire [31:0] alu_b = b_imm_e ? imm_e : rs2_e_val;
