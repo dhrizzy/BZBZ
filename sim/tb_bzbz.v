@@ -28,7 +28,7 @@ module tb;
 
     wire [31:0] imem_addr, imem_rdata, dmem_addr, dmem_wdata, dmem_rdata, ram_rdata;
     wire [3:0]  dmem_wstrb;
-    wire        dmem_re, dmem_stb, dmem_ack, halted, trap, irq_timer;
+    wire        dmem_re, dmem_stb, dmem_stall, dmem_ack, halted, trap, irq_timer;
     reg         irq_ext = 1'b0;
     wire [63:0] cycles, instret;
 
@@ -54,7 +54,7 @@ module tb;
     reg  waits = 1'b0, stall_r = 1'b0;
     initial waits = $test$plusargs("waits");
     always @(posedge clk) stall_r <= waits && ($random & 3) == 0;
-    wire dmem_stall = stall_r;
+    assign dmem_stall = stall_r;
     wire take = dmem_stb && !dmem_stall;
 
     reg        busy = 1'b0, held_v = 1'b0;
