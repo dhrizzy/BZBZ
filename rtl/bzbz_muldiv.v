@@ -7,6 +7,7 @@
 module bzbz_muldiv (
     input  wire        clk,
     input  wire        rst,
+    input  wire        ce,         // the pipeline is advancing (holds while the data bus waits)
     input  wire        valid,      // a muldiv instruction is sitting in EX
     input  wire [2:0]  op,         // funct3
     input  wire [31:0] a,
@@ -50,7 +51,7 @@ module bzbz_muldiv (
         if (rst) begin
             running <= 1'b0;
             done    <= 1'b0;
-        end else begin
+        end else if (ce) begin
             done <= 1'b0;   // the result is consumed in the cycle it is presented
             if (start) begin
                 running     <= 1'b1;

@@ -7,6 +7,7 @@
 //   +prog=<file.hex>    program image            (default sw/images/hello.hex)
 //   +max=<cycles>       give up after this many  (default 2000000)
 //   +trace              print each instruction leaving EX (pc, instruction word)
+//   +waits              the data bus stalls requests and delays answers at random
 //   +sig_begin=<hex> +sig_end=<hex> +sig_file=<path>
 //                       also write memory [begin, end) to a file, one word per line
 //                       (riscv-arch-test signatures); build with -DTB_RAM_WORDS=n for big tests
@@ -27,7 +28,7 @@ module tb;
 
     wire [31:0] imem_addr, imem_rdata, dmem_addr, dmem_wdata, dmem_rdata, ram_rdata;
     wire [3:0]  dmem_wstrb;
-    wire        dmem_re, halted, trap, irq_timer;
+    wire        dmem_re, dmem_stb, dmem_ack, halted, trap, irq_timer;
     reg         irq_ext = 1'b0;
     wire [63:0] cycles, instret;
 
@@ -35,7 +36,8 @@ module tb;
         .clk(clk), .rst(rst),
         .imem_addr(imem_addr), .imem_rdata(imem_rdata),
         .dmem_addr(dmem_addr), .dmem_wdata(dmem_wdata), .dmem_wstrb(dmem_wstrb),
-        .dmem_re(dmem_re), .dmem_rdata(dmem_rdata),
+        .dmem_re(dmem_re), .dmem_stb(dmem_stb), .dmem_stall(dmem_stall), .dmem_ack(dmem_ack),
+        .dmem_rdata(dmem_rdata),
         .irq_timer(irq_timer), .irq_external(irq_ext),
         .halted(halted), .trap(trap), .cycles(cycles), .instret(instret)
     );
@@ -46,9 +48,35 @@ module tb;
     wire is_io = dmem_addr[31];
 `endif
 
+    // ---------------------------------------------------------------- data bus slave
+    // A request is taken when stb && !stall; the slave's word is ready the cycle after. Normally it
+    // acks right then; with +waits it stalls requests and holds the answer back at random.
+    reg  waits = 1'b0, stall_r = 1'b0;
+    initial waits = $test$plusargs("waits");
+    always @(posedge clk) stall_r <= waits && ($random & 3) == 0;
+    wire dmem_stall = stall_r;
+    wire take = dmem_stb && !dmem_stall;
+
+    reg        busy = 1'b0, held_v = 1'b0;
+    reg [1:0]  delay = 2'd0;
+    reg [31:0] held;
+    wire [31:0] slave_rdata;
+    assign dmem_ack   = busy && delay == 2'd0;
+    assign dmem_rdata = held_v ? held : slave_rdata;
+    always @(posedge clk) begin
+        if (rst) busy <= 1'b0;
+        else if (take) begin
+            busy <= 1'b1; held_v <= 1'b0; delay <= waits ? $random : 2'd0;
+        end else if (busy) begin
+            if (dmem_ack) busy <= 1'b0;
+            if (!held_v) begin held <= slave_rdata; held_v <= 1'b1; end
+            if (delay != 2'd0) delay <= delay - 2'd1;
+        end
+    end
+
     bzbz_ram #(.WORDS(`TB_RAM_WORDS)) ram (
         .clk(clk), .i_addr(imem_addr), .i_rdata(imem_rdata),
-        .d_addr(dmem_addr), .d_wdata(dmem_wdata), .d_wstrb(is_io ? 4'b0000 : dmem_wstrb),
+        .d_addr(dmem_addr), .d_wdata(dmem_wdata), .d_wstrb((is_io || !take) ? 4'b0000 : dmem_wstrb),
         .d_rdata(ram_rdata)
     );
 
@@ -63,7 +91,7 @@ module tb;
 
     bzbz_timer timer (
         .clk(clk), .rst(rst), .sel(tmr_sel), .addr(dmem_addr[3:2]), .wdata(dmem_wdata),
-        .we(dmem_wstrb != 4'd0), .rdata(tmr_rdata), .irq(irq_timer)
+        .we(take && dmem_wstrb != 4'd0), .rdata(tmr_rdata), .irq(irq_timer)
     );
 
     always @(posedge clk) begin
@@ -72,13 +100,13 @@ module tb;
         io_rdata <= !io_low                    ? {31'd0, irq_ext} :
                     (dmem_addr[3:2] == 2'd0)   ? {24'd0, leds} :
                     (dmem_addr[3:2] == 2'd1)   ? 32'd0 : cycles[31:0];
-        if (dmem_wstrb[0]) begin
+        if (take && dmem_wstrb[0]) begin
             if (io_low && dmem_addr[3:2] == 2'd0) leds <= dmem_wdata[7:0];
             if (io_low && dmem_addr[3:2] == 2'd1) $write("%c", dmem_wdata[7:0]);
             if (is_io && dmem_addr[5:4] == 2'b10) irq_ext <= dmem_wdata[0];
         end
     end
-    assign dmem_rdata = !io_sel ? ram_rdata : tmr_rd ? tmr_rdata : io_rdata;
+    assign slave_rdata = !io_sel ? ram_rdata : tmr_rd ? tmr_rdata : io_rdata;
 
     // +trace: print every instruction as it passes through EX
     reg trace = 1'b0;
