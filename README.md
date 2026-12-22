@@ -3,7 +3,7 @@
 BZBZ is a 6-stage pipelined RISC-V CPU (RV32IM with Zicsr and machine-mode traps) written in
 Verilog. It comes with its own assembler, a small instruction-set simulator to check it against,
 a test script that throws random programs at both and compares the results, and a GCC flow that
-runs CoreMark at 2.42 CoreMark/MHz. It runs on a ULX3S board (Lattice ECP5) at 40 MHz and prints
+runs CoreMark at 2.42 CoreMark/MHz. It passes riscv-arch-test and riscv-formal. It runs on a ULX3S board (Lattice ECP5) at 40 MHz and prints
 a greeting over the serial port.
 
 ## The core
@@ -32,9 +32,9 @@ which does nothing but register the word coming out of the data RAM.
 
 ## Numbers
 
-On the ECP5-25F with Yosys and nextpnr the board build (core, RAM, UART, timer) uses 4,578 LUTs
-(18%), 1,199 flip-flops, 32 block RAMs (32 KiB) and 4 DSP multipliers, and closes timing at
-43.5 MHz. The board runs it at 40 MHz from the ECP5 PLL.
+On the ECP5-25F with Yosys and nextpnr the board build (core, RAM, UART, timer) uses 4,721 LUTs
+(19%), 1,236 flip-flops, 32 block RAMs (32 KiB) and 4 DSP multipliers, and closes timing at
+43.4 MHz. The board runs it at 40 MHz from the ECP5 PLL.
 
 MEM2 is a trade. Without it, the longest path ran from the block RAM's output (5.8 ns
 clock-to-out, since the RAM's own output register isn't used) through the load alignment and
